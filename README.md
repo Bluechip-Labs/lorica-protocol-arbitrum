@@ -19,7 +19,21 @@ Website: https://loricaprotocol.com
 | --- | --- |
 | Base mainnet (8453) | Deployed Aug 5, 2026. Tested with the founder's own funds only; not yet open to the public (invite-only Founders Ring, max 10 members, $50K total cap). |
 | Base Sepolia (84532) | Test and sandbox deployments (mock USDC and mock Aave for large-amount testing). |
-| Arbitrum Sepolia (421614) | Deployment script and runbook in `script/DeployArbitrumSepolia.s.sol` and `DEPLOY_ARBITRUM_SEPOLIA.md`, using the real Aave V3 testnet market. |
+| Arbitrum Sepolia (421614) | Deployed Dec 6, 2026 against the real Aave V3 testnet market and Circle testnet USDC (mock price feed for depeg demos). First deposit confirmed on-chain. Script and runbook: `script/DeployArbitrumSepolia.s.sol`, `DEPLOY_ARBITRUM_SEPOLIA.md`. |
+
+### Arbitrum Sepolia contracts
+
+| Contract | Address |
+| --- | --- |
+| LoricanRegistry | `0x40ef734e1450f8cf591bf0cddbf6afb8c3b2bd8c` |
+| LoricanTreasury | `0xebef902f05196531eeaa631417fa8c91c0b8a2c0` |
+| LoricanBackstop | `0xb790fa2ade756c5a489bbef4b99a5b89a5fcbb20` |
+| LoricanYieldManager | `0x8fdc3402e6787c93cfdeb5fe46cc5748907d9987` |
+| LoricanCore | `0xd778f46990a5a087f1cc0d8162758b5a8e174d47` |
+| LoricanClaimsEngine | `0x71cd67b333ad5520a2fbd156da4dadfef4d99785` |
+| MockPriceFeed (USDC/USD, testnet only) | `0x9664b0b4c5bc2fbcc34cc04f53c6c3426547e5e0` |
+
+Explorer: https://sepolia.arbiscan.io/address/0xd778f46990a5a087f1cc0d8162758b5a8e174d47
 
 ### Base mainnet contracts
 
