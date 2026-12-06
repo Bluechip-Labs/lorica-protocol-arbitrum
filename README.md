@@ -50,8 +50,8 @@ Admin is a 2-of-3 Safe multisig. The deployer's initial admin rights are revoked
 Requires [Foundry](https://book.getfoundry.sh).
 
 ```bash
-git clone --recurse-submodules https://github.com/<OWNER>/lorica-protocol.git
-cd lorica-protocol
+git clone --recurse-submodules https://github.com/Bluechip-Labs/lorica-protocol-arbitrum.git
+cd lorica-protocol-arbitrum
 forge build
 forge test
 ```
