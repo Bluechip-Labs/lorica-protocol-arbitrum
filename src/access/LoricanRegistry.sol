@@ -16,12 +16,14 @@ contract LoricanRegistry is ILoricanRegistry {
     uint256 public constant RING_2_CAP = 5_000e6;
     uint256 public constant RING_3_CAP = 15_000e6;
 
-    uint256 public constant CLAIM_ELIGIBILITY_DELAY = 90 days;
-    uint256 public constant WITHDRAWAL_LOCK = 30 days;
+    uint256 public claimEligibilityDelay = 90 days;
+    uint256 public withdrawalLock = 30 days;
 
     // ─── State ────────────────────────────────────────────────────────────────
 
     address public multisig;
+    // Set to deployer in constructor; cleared after deployment wiring is complete.
+    address public initialAdmin;
 
     mapping(address => bool) public isFounder;
     uint256 public founderCount;
@@ -38,12 +40,21 @@ contract LoricanRegistry is ILoricanRegistry {
     constructor(address _multisig) {
         require(_multisig != address(0), "Registry: zero multisig");
         multisig = _multisig;
+        initialAdmin = tx.origin; // deployer wallet; cleared via revokeInitialAdmin()
     }
 
     // ─── Modifiers ────────────────────────────────────────────────────────────
 
     modifier onlyMultisig() {
         require(msg.sender == multisig, "Registry: not multisig");
+        _;
+    }
+
+    modifier onlyMultisigOrInitialAdmin() {
+        require(
+            msg.sender == multisig || (initialAdmin != address(0) && msg.sender == initialAdmin),
+            "Registry: not authorized admin"
+        );
         _;
     }
 
@@ -54,11 +65,27 @@ contract LoricanRegistry is ILoricanRegistry {
 
     // ─── Admin ────────────────────────────────────────────────────────────────
 
-    function setAuthorizedCaller(address caller, bool authorized) external onlyMultisig {
+    function setAuthorizedCaller(address caller, bool authorized) external onlyMultisigOrInitialAdmin {
         authorizedCallers[caller] = authorized;
     }
 
-    function addFounder(address founder) external onlyMultisig {
+    /// @notice Permanently revokes the initial deployer's admin access.
+    ///         Called at the end of the deploy script — no-op if already cleared.
+    function revokeInitialAdmin() external onlyMultisigOrInitialAdmin {
+        initialAdmin = address(0);
+    }
+
+    /// @notice Adjusts the withdrawal lock period. Multisig-only.
+    ///         On mainnet this should remain 30 days; this setter exists for testnet validation.
+    function setWithdrawalLock(uint256 newLock) external onlyMultisig {
+        withdrawalLock = newLock;
+    }
+
+    function setClaimEligibilityDelay(uint256 newDelay) external onlyMultisig {
+        claimEligibilityDelay = newDelay;
+    }
+
+    function addFounder(address founder) external onlyMultisigOrInitialAdmin {
         require(!isFounder[founder], "Registry: already founder");
         require(founderCount < MAX_FOUNDERS, "Registry: founders full");
         isFounder[founder] = true;
@@ -98,6 +125,33 @@ contract LoricanRegistry is ILoricanRegistry {
         emit PositionRegistered(user, asset, amount, tier);
     }
 
+    /// @notice Adds `amount` to an existing active position. Recomputes the ring tier from
+    ///         the new total and advances the deposit timestamp to a principal-weighted
+    ///         average of the old timestamp and now. The weighting prevents a large, fresh
+    ///         top-up from inheriting an old position's earned claim eligibility (adverse
+    ///         selection), while a small top-up on an aged position barely moves the clock.
+    function topUpPosition(address user, uint256 amount) external onlyAuthorized {
+        UserPosition storage pos = _positions[user];
+        require(pos.active, "Registry: no active position");
+        require(amount > 0, "Registry: zero amount");
+
+        uint256 oldPrincipal = pos.principal;
+        uint256 newPrincipal = oldPrincipal + amount;
+        require(newPrincipal <= RING_3_CAP, "Registry: exceeds ring 3 cap");
+        require(totalDeposited + amount <= GLOBAL_DEPOSIT_CAP, "Registry: global cap exceeded");
+
+        // Principal-weighted average timestamp. Both terms fit comfortably in uint256:
+        // principal <= 1.5e10, timestamp ~1.8e9 → product ~2.7e19 << 1.15e77.
+        pos.depositTimestamp =
+            (oldPrincipal * pos.depositTimestamp + amount * block.timestamp) / newPrincipal;
+
+        pos.principal = newPrincipal;
+        pos.ringTier = getRingTier(newPrincipal);
+        totalDeposited += amount;
+
+        emit PositionToppedUp(user, amount, newPrincipal, pos.ringTier);
+    }
+
     function closePosition(address user) external onlyAuthorized {
         UserPosition storage pos = _positions[user];
         require(pos.active, "Registry: no active position");
@@ -132,13 +186,15 @@ contract LoricanRegistry is ILoricanRegistry {
         UserPosition storage pos = _positions[user];
         if (!pos.active) return false;
         if (pos.hasClaimed) return false;
-        return block.timestamp >= pos.depositTimestamp + CLAIM_ELIGIBILITY_DELAY;
+        // forge-lint: disable-next-line(block-timestamp)
+        return block.timestamp >= pos.depositTimestamp + claimEligibilityDelay;
     }
 
     function isWithdrawable(address user) external view returns (bool) {
         UserPosition storage pos = _positions[user];
         if (!pos.active) return false;
-        return block.timestamp >= pos.depositTimestamp + WITHDRAWAL_LOCK;
+        // forge-lint: disable-next-line(block-timestamp)
+        return block.timestamp >= pos.depositTimestamp + withdrawalLock;
     }
 
     function getPosition(address user) external view returns (UserPosition memory) {

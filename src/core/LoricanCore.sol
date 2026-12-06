@@ -35,6 +35,7 @@ contract LoricanCore is ILoricanCore, ReentrancyGuard, Pausable {
 
     bool public depositsEnabled;
     address public multisig;
+    address public initialAdmin;
 
     // ─── Constructor ──────────────────────────────────────────────────────────
 
@@ -53,6 +54,7 @@ contract LoricanCore is ILoricanCore, ReentrancyGuard, Pausable {
         yieldManager = ILoricanYieldManager(_yieldManager);
         multisig = _multisig;
         depositsEnabled = true;
+        initialAdmin = tx.origin;
     }
 
     // ─── Modifiers ────────────────────────────────────────────────────────────
@@ -62,13 +64,31 @@ contract LoricanCore is ILoricanCore, ReentrancyGuard, Pausable {
         _;
     }
 
+    modifier onlyMultisigOrInitialAdmin() {
+        require(
+            msg.sender == multisig || (initialAdmin != address(0) && msg.sender == initialAdmin),
+            "Core: not authorized admin"
+        );
+        _;
+    }
+
     // ─── Admin ────────────────────────────────────────────────────────────────
 
-    function setSupportedAsset(address asset, address aToken, bool supported) external onlyMultisig {
+    function setSupportedAsset(address asset, address aToken, bool supported) external onlyMultisigOrInitialAdmin {
         require(asset != address(0), "Core: zero asset");
         require(aToken != address(0), "Core: zero aToken");
         supportedAssets[asset] = supported;
         aTokenMapping[asset] = aToken;
+        if (supported) {
+            // Pre-approve YieldManager to pull aTokens from this contract for yield
+            // distribution. YieldManager is a trusted internal contract; unlimited
+            // approval is intentional and mirrors how Aave integrations typically work.
+            IERC20(aToken).safeIncreaseAllowance(address(yieldManager), type(uint256).max);
+        }
+    }
+
+    function revokeInitialAdmin() external onlyMultisigOrInitialAdmin {
+        initialAdmin = address(0);
     }
 
     function setDepositsEnabled(bool enabled) external onlyMultisig {
@@ -93,9 +113,6 @@ contract LoricanCore is ILoricanCore, ReentrancyGuard, Pausable {
         require(amount > 0, "Core: zero amount");
         require(amount <= registry.GLOBAL_DEPOSIT_CAP(), "Core: exceeds ring 3 cap");
 
-        // Snapshot yield before position state changes.
-        yieldManager.checkpoint(msg.sender);
-
         // Pull tokens from user.
         IERC20(asset).safeTransferFrom(msg.sender, address(this), amount);
 
@@ -108,8 +125,43 @@ contract LoricanCore is ILoricanCore, ReentrancyGuard, Pausable {
         // Record position in registry.
         registry.registerPosition(msg.sender, asset, amount);
 
+        // Checkpoint after registration so the yield index is snapshotted at deposit time.
+        // This is the user's first interaction, so no yield is distributed — just records
+        // the current normalizedIncome as their starting index.
+        yieldManager.checkpoint(msg.sender);
+
         ILoricanRegistry.UserPosition memory pos = registry.getPosition(msg.sender);
         emit Deposited(msg.sender, asset, amount, pos.ringTier);
+    }
+
+    /// @notice Add funds to an existing active position of the same asset. Requires the
+    ///         two-tx approve-then-call pattern, like deposit(). The added funds enter Aave
+    ///         at the current index and accrue yield only from now forward; the ring tier is
+    ///         recomputed from the new total and the deposit clock is weighted-averaged.
+    function topUp(address asset, uint256 amount) external nonReentrant whenNotPaused {
+        require(depositsEnabled, "Core: deposits disabled");
+        require(supportedAssets[asset], "Core: unsupported asset");
+        require(amount > 0, "Core: zero amount");
+
+        ILoricanRegistry.UserPosition memory pos = registry.getPosition(msg.sender);
+        require(pos.active, "Core: no active position");
+        require(pos.asset == asset, "Core: asset mismatch");
+
+        // Pull tokens from user and supply to Aave — aTokens accrue in this contract.
+        IERC20(asset).safeTransferFrom(msg.sender, address(this), amount);
+        IERC20(asset).safeIncreaseAllowance(address(aavePool), amount);
+        aavePool.supply(asset, amount, address(this), 0);
+
+        // Settle existing yield at the old index and blend the deposit index for the combined
+        // position. Reads the OLD principal, so this MUST precede the registry update below.
+        yieldManager.recordTopUp(msg.sender, amount);
+
+        // Update principal / ring tier / weighted timestamp / global total (enforces caps;
+        // a cap breach here reverts the whole tx, unwinding the Aave supply above).
+        registry.topUpPosition(msg.sender, amount);
+
+        ILoricanRegistry.UserPosition memory newPos = registry.getPosition(msg.sender);
+        emit ToppedUp(msg.sender, asset, amount, newPos.principal, newPos.ringTier);
     }
 
     /// @notice Withdraw principal + premium reserve after the 30-day lock.

@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lorica Protocol — Admin Console</title>
+  <script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"
+          integrity="sha384-Htz1SE4Sl5aitpvFgr2j0sfsGUIuSXI6t8hEyrlQ93zflEF3a29bH2AvkUROUw7J"
+          crossorigin="anonymous"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:      #080d1a;
+      --surface: #0f1629;
+      --border:  #1e2d4a;
+      --accent:  #3b82f6;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger:  #ef4444;
+      --text:    #f1f5f9;
+      --muted:   #64748b;
+    }
+    body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 14px; min-height: 100vh; }
+
+    header { display:flex; align-items:center; justify-content:space-between; padding:0 24px; height:60px; border-bottom:1px solid var(--border); background:var(--surface); position:sticky; top:0; z-index:100; }
+    .logo { display:flex; align-items:center; gap:10px; font-size:17px; font-weight:700; }
+    .admin-badge { font-size:10px; padding:3px 8px; border-radius:99px; background:rgba(239,68,68,0.15); color:var(--danger); border:1px solid rgba(239,68,68,0.3); font-weight:700; letter-spacing:.5px; }
+    .network-badge { font-size:11px; padding:3px 8px; border-radius:99px; background:rgba(59,130,246,0.15); color:var(--accent); border:1px solid rgba(59,130,246,0.3); font-weight:600; }
+    .header-right { display:flex; align-items:center; gap:10px; }
+    #wallet-btn { padding:8px 18px; border-radius:8px; border:1px solid var(--accent); background:transparent; color:var(--accent); font-size:13px; font-weight:600; cursor:pointer; transition:all .15s; }
+    #wallet-btn:hover { background:rgba(59,130,246,.1); }
+    #wallet-btn.connected { border-color:var(--success); color:var(--success); background:rgba(16,185,129,.08); }
+
+    main { max-width:1000px; margin:0 auto; padding:28px 24px 60px; }
+
+    .connect-prompt { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:60vh; gap:16px; color:var(--muted); text-align:center; }
+    .connect-prompt h2 { color:var(--text); font-size:22px; }
+
+    .not-signer { background:rgba(239,68,68,.06); border:1px solid rgba(239,68,68,.3); border-radius:12px; padding:28px; text-align:center; }
+    .not-signer h3 { color:var(--danger); margin-bottom:8px; }
+
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:16px; }
+    .card.emergency { border-color:rgba(239,68,68,.4); background:rgba(239,68,68,.04); }
+    .card-title { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.8px; color:var(--muted); margin-bottom:14px; }
+
+    .section-header { font-size:15px; font-weight:700; margin:28px 0 12px; padding-bottom:10px; border-bottom:1px solid var(--border); display:flex; align-items:center; gap:8px; }
+    .dot { width:8px; height:8px; border-radius:50%; background:var(--accent); }
+
+    .status-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+    @media(max-width:700px){ .status-grid{ grid-template-columns:repeat(2,1fr); } }
+    .stat-card { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:16px; }
+    .stat-label { font-size:11px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.6px; margin-bottom:6px; }
+    .stat-val { font-size:22px; font-weight:700; }
+
+    .action-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:12px; }
+    @media(max-width:600px){ .action-grid{ grid-template-columns:1fr; } }
+
+    .action-block { background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:16px; }
+    .action-title { font-weight:700; margin-bottom:6px; font-size:13px; }
+    .action-desc { font-size:12px; color:var(--muted); margin-bottom:12px; line-height:1.5; }
+
+    .btn { padding:9px 18px; border-radius:8px; border:none; font-size:13px; font-weight:600; cursor:pointer; transition:all .15s; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+    .btn:disabled { opacity:.4; cursor:not-allowed; }
+    .btn-danger  { background:var(--danger);  color:#fff; }
+    .btn-danger:hover:not(:disabled) { background:#dc2626; }
+    .btn-warning { background:var(--warning); color:#000; }
+    .btn-warning:hover:not(:disabled) { background:#d97706; }
+    .btn-success { background:var(--success); color:#fff; }
+    .btn-success:hover:not(:disabled) { background:#059669; }
+    .btn-primary { background:var(--accent);  color:#fff; }
+    .btn-primary:hover:not(:disabled) { background:#1d4ed8; }
+    .btn-outline { background:transparent; border:1px solid var(--border); color:var(--text); }
+    .btn-outline:hover:not(:disabled) { border-color:var(--accent); color:var(--accent); }
+    .btn-full { width:100%; justify-content:center; }
+    .btn-sm { padding:6px 14px; font-size:12px; }
+
+    input[type=text], input[type=number] { width:100%; padding:9px 12px; background:var(--bg); border:1px solid var(--border); border-radius:8px; color:var(--text); font-size:13px; outline:none; margin-bottom:8px; }
+    input:focus { border-color:var(--accent); }
+
+    .ok   { color:var(--success); }
+    .warn { color:var(--warning); }
+    .bad  { color:var(--danger);  }
+
+    .pending-tx { background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:14px; margin-bottom:8px; }
+    .pending-tx:last-child { margin-bottom:0; }
+    .pending-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+    .pending-title { font-weight:600; font-size:13px; }
+    .conf-badge { font-size:11px; padding:2px 8px; border-radius:99px; background:rgba(245,158,11,.15); color:var(--warning); border:1px solid rgba(245,158,11,.3); font-weight:600; }
+    .conf-badge.ready { background:rgba(16,185,129,.15); color:var(--success); border-color:rgba(16,185,129,.3); }
+    .pending-meta { font-size:11px; color:var(--muted); }
+
+    #activity-log { max-height:180px; overflow-y:auto; font-size:12px; color:var(--muted); }
+    .log-entry { padding:5px 0; border-bottom:1px solid var(--border); line-height:1.5; }
+    .log-entry:last-child { border:none; }
+    .log-entry a { color:var(--accent); text-decoration:none; }
+    .log-entry a:hover { text-decoration:underline; }
+
+    .safe-link { display:inline-flex; align-items:center; gap:4px; color:var(--accent); font-size:12px; text-decoration:none; font-weight:600; }
+    .safe-link:hover { text-decoration:underline; }
+
+    #toast-container { position:fixed; bottom:24px; right:24px; z-index:999; display:flex; flex-direction:column; gap:8px; }
+    .toast { padding:12px 18px; border-radius:8px; font-size:13px; font-weight:500; max-width:380px; border-left:3px solid; background:var(--surface); box-shadow:0 4px 24px rgba(0,0,0,.4); animation:slideIn .2s ease; }
+    .toast.info  { border-color:var(--accent);  color:var(--text); }
+    .toast.ok    { border-color:var(--success); color:var(--success); }
+    .toast.error { border-color:var(--danger);  color:var(--danger); }
+    .toast.warn  { border-color:var(--warning); color:var(--warning); }
+    @keyframes slideIn { from{opacity:0;transform:translateX(20px)} to{opacity:1;transform:none} }
+
+    .spinner { display:inline-block; width:13px; height:13px; border:2px solid rgba(255,255,255,.3); border-top-color:#fff; border-radius:50%; animation:spin .7s linear infinite; }
+    @keyframes spin { to{transform:rotate(360deg)} }
+
+    .founders-list { font-size:13px; }
+    .founder-row { display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--border); }
+    .founder-row:last-child { border:none; }
+    .founder-addr { font-family:monospace; font-size:12px; color:var(--muted); }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <img src="logo.svg" alt="" style="width:32px;height:32px;object-fit:contain;" />
+    Lorica Protocol
+    <span class="admin-badge">ADMIN</span>
+    <span class="network-badge" id="network-label">Base Mainnet</span>
+  </div>
+  <div class="header-right">
+    <a class="safe-link" id="safe-app-link" href="https://app.safe.global/base:0xf07EFEBd322D74190D602a547A1d31bf79986f46/transactions/queue" target="_blank">
+      Open Safe ↗
+    </a>
+    <button id="wallet-btn" onclick="connectWallet()">Connect Wallet</button>
+  </div>
+</header>
+
+<div id="toast-container"></div>
+
+<main>
+  <!-- Connect prompt -->
+  <div class="connect-prompt" id="connect-prompt">
+    <img src="logo.svg" alt="" style="width:64px;height:64px;object-fit:contain;margin-bottom:8px;" />
+    <h2>Admin Console</h2>
+    <p>Connect a wallet that is a signer on the Lorica multisig to access admin controls.</p>
+    <button class="btn btn-primary" onclick="connectWallet()">Connect MetaMask</button>
+  </div>
+
+  <!-- Not a signer -->
+  <div class="not-signer" id="not-signer" style="display:none;">
+    <h3>Access Denied</h3>
+    <p style="color:var(--muted);margin-top:6px;">Connected wallet <span id="not-signer-addr" style="font-family:monospace;"></span> is not a signer on the multisig.</p>
+  </div>
+
+  <!-- Admin content -->
+  <div id="admin-content" style="display:none;">
+
+    <!-- ── Status ───────────────────────────────────────────── -->
+    <div class="status-grid">
+      <div class="stat-card">
+        <div class="stat-label">Protocol</div>
+        <div class="stat-val" id="s-paused">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Deposits</div>
+        <div class="stat-val" id="s-deposits">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Founders</div>
+        <div class="stat-val" id="s-founders">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Total Deposited</div>
+        <div class="stat-val" id="s-total">—</div>
+      </div>
+    </div>
+
+    <!-- ── Emergency Zone ────────────────────────────────────── -->
+    <div class="section-header"><div class="dot" style="background:var(--danger)"></div> Emergency Controls</div>
+    <div class="card emergency">
+      <div class="action-grid">
+
+        <div class="action-block" style="border-color:rgba(239,68,68,.3);">
+          <div class="action-title bad">⏸ Pause Protocol</div>
+          <div class="action-desc">Immediately halts all deposits and withdrawals on LoricanCore. Use when a threat is detected. Propose to Safe — requires 2-of-3 signatures.</div>
+          <button class="btn btn-danger btn-full" id="btn-pause" onclick="doPause()">Propose: Pause</button>
+        </div>
+
+        <div class="action-block">
+          <div class="action-title ok">▶ Unpause Protocol</div>
+          <div class="action-desc">Restores normal operation after a pause. Verify the threat is resolved before unpausing. Propose to Safe — requires 2-of-3 signatures.</div>
+          <button class="btn btn-success btn-full" id="btn-unpause" onclick="doUnpause()">Propose: Unpause</button>
+        </div>
+
+        <div class="action-block" style="border-color:rgba(239,68,68,.3);">
+          <div class="action-title bad">🚨 Emergency Withdraw</div>
+          <div class="action-desc">Pauses Core and drains ALL aToken balance (all user principal) to the multisig for manual distribution. Irreversible without redeployment.</div>
+          <button class="btn btn-danger btn-full" id="btn-emgwith" onclick="doEmergencyWithdraw()">Propose: Emergency Withdraw USDC</button>
+        </div>
+
+        <div class="action-block">
+          <div class="action-title">💰 Toggle Deposits</div>
+          <div class="action-desc">Enable or disable new deposits without pausing existing withdrawals. Softer than a full pause — useful during maintenance windows.</div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-success" style="flex:1;justify-content:center;" onclick="doSetDeposits(true)">Enable</button>
+            <button class="btn btn-warning" style="flex:1;justify-content:center;" onclick="doSetDeposits(false)">Disable</button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- ── Pending Safe Transactions ─────────────────────────── -->
+    <div class="section-header"><div class="dot" style="background:var(--warning)"></div> Pending Safe Transactions <span id="pending-count" style="font-size:12px;color:var(--muted);font-weight:400;margin-left:4px;"></span></div>
+    <div class="card">
+      <div id="pending-list"><div style="color:var(--muted);font-size:13px;">Loading...</div></div>
+      <div style="margin-top:12px;">
+        <a class="safe-link" href="https://app.safe.global/base:0xf07EFEBd322D74190D602a547A1d31bf79986f46/transactions/queue" target="_blank">
+          View all in Safe app ↗
+        </a>
+      </div>
+    </div>
+
+    <!-- ── Founders ───────────────────────────────────────────── -->
+    <div class="section-header"><div class="dot" style="background:var(--success)"></div> Founders Management</div>
+    <div class="card">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+        <div>
+          <div class="card-title">Add Founder</div>
+          <input type="text" id="add-founder-addr" placeholder="0x wallet address" />
+          <button class="btn btn-success btn-full" onclick="doAddFounder()">Propose: Add Founder</button>
+        </div>
+        <div>
+          <div class="card-title">Remove Founder</div>
+          <input type="text" id="remove-founder-addr" placeholder="0x wallet address" />
+          <button class="btn btn-danger btn-full" onclick="doRemoveFounder()">Propose: Remove Founder</button>
+        </div>
+      </div>
+      <div style="margin-top:18px;">
+        <div class="card-title">Current Founders</div>
+        <div class="founders-list" id="founders-list"><div style="color:var(--muted);">Loading...</div></div>
+      </div>
+    </div>
+
+    <!-- ── Claims Engine ─────────────────────────────────────── -->
+    <div class="section-header"><div class="dot" style="background:var(--warning)"></div> Claims Management</div>
+    <div class="card">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+        <div>
+          <div class="card-title">Resolve Depeg Event (multisig override)</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">Force-closes an active event regardless of oracle price. Use only after community consensus.</div>
+          <input type="number" id="resolve-event-id" placeholder="Event ID" min="1" />
+          <button class="btn btn-warning btn-full" onclick="doResolveEvent()">Propose: Resolve Event</button>
+        </div>
+        <div>
+          <div class="card-title">Pause / Unpause Claims Engine</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">Stops new depeg reports and claim submissions independently of Core.</div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-danger" style="flex:1;justify-content:center;" onclick="doPauseCE()">Pause CE</button>
+            <button class="btn btn-success" style="flex:1;justify-content:center;" onclick="doUnpauseCE()">Unpause CE</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Withdrawal Lock ──────────────────────────────────── -->
+    <div class="section-header"><div class="dot" style="background:var(--warning)"></div> Withdrawal Lock Period</div>
+    <div class="card">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;">
+        <div>
+          <div class="card-title">Current Lock</div>
+          <div style="font-size:28px;font-weight:700;" id="s-lock">—</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">Mainnet default: 30 days</div>
+        </div>
+        <div>
+          <div class="card-title">Set Lock Period (seconds)</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+            Mainnet default is 2592000 (30 days). Any change requires a 2-of-3 Safe signature.
+            <br>Quick-set: <span style="font-family:monospace;color:var(--accent);cursor:pointer;" onclick="document.getElementById('lock-seconds').value='2592000'">2592000 (30 days)</span>
+          </div>
+          <input type="number" id="lock-seconds" placeholder="seconds, e.g. 300" min="0" />
+          <button class="btn btn-warning btn-full" onclick="doSetWithdrawalLock()">Propose: Set Withdrawal Lock</button>
+        </div>
+      </div>
+
+      <div style="border-top:1px solid var(--border);margin-top:16px;padding-top:16px;display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;">
+        <div>
+          <div class="card-title">Claim Eligibility Delay</div>
+          <div style="font-size:28px;font-weight:700;" id="s-claim-delay">—</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px;">Mainnet default: 90 days</div>
+        </div>
+        <div>
+          <div class="card-title">Set Claim Eligibility Delay (seconds)</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+            Mainnet default is 7776000 (90 days). Any change requires a 2-of-3 Safe signature.
+            <br>Quick-set: <span style="font-family:monospace;color:var(--accent);cursor:pointer;" onclick="document.getElementById('claim-delay-seconds').value='7776000'">7776000 (90 days)</span>
+          </div>
+          <input type="number" id="claim-delay-seconds" placeholder="seconds, e.g. 300" min="0" />
+          <button class="btn btn-warning btn-full" onclick="doSetClaimEligibilityDelay()">Propose: Set Claim Delay</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Testnet Mock Price Feed section removed for mainnet: the real Chainlink USDC/USD feed is used, so there is no settable price. -->
+
+
+    <!-- ── Activity Log ──────────────────────────────────────── -->
+    <div class="section-header"><div class="dot" style="background:var(--muted)"></div> Session Log</div>
+    <div class="card">
+      <div id="activity-log"><div class="log-entry" style="color:var(--muted);">Admin actions proposed this session will appear here.</div></div>
+    </div>
+
+  </div><!-- /admin-content -->
+</main>
+
+<script>
+// ── Config ───────────────────────────────────────────────────────────────────
+const CONFIG = {
+  chainId:     8453,
+  chainIdHex:  '0x2105',
+  chainName:   'Base',
+  explorerUrl: 'https://basescan.org',
+  safeAddress: '0xf07EFEBd322D74190D602a547A1d31bf79986f46',
+  safeApi:     'https://safe-transaction-base.safe.global',
+  safeAppUrl:  'https://app.safe.global/base:0xf07EFEBd322D74190D602a547A1d31bf79986f46',
+  addr: {
+    usdc:          '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
+    registry:      '0x8eF2874696a29a772AFc2858e62328d259F5590C',
+    core:          '0x983FF7291Ac9Dd9898E6702F2F0E19dcA05e5326',
+    claimsEngine:  '0x181C591272B6d4de61dE48342B7d02b167eAb8E3',
+    // mockPriceFeed intentionally removed - no mock feed exists on mainnet	
+  }
+}
+
+// ── ABIs (minimal, encode-only) ──────────────────────────────────────────────
+const IFACE = {
+  core: new ethers.utils.Interface([
+    'function pause()',
+    'function unpause()',
+    'function emergencyWithdraw(address asset)',
+    'function setDepositsEnabled(bool enabled)',
+    'function paused() view returns (bool)',
+    'function depositsEnabled() view returns (bool)',
+  ]),
+  registry: new ethers.utils.Interface([
+    'function addFounder(address founder)',
+    'function removeFounder(address founder)',
+    'function setWithdrawalLock(uint256 newLock)',
+    'function setClaimEligibilityDelay(uint256 newDelay)',
+    'function founderCount() view returns (uint256)',
+    'function totalDeposited() view returns (uint256)',
+    'function withdrawalLock() view returns (uint256)',
+    'function claimEligibilityDelay() view returns (uint256)',
+    'function isFounder(address) view returns (bool)',
+  ]),
+  claimsEngine: new ethers.utils.Interface([
+    'function pause()',
+    'function unpause()',
+    'function resolveEvent(uint256 eventId)',
+  ]),
+}
+
+// ── Safe EIP-712 types ───────────────────────────────────────────────────────
+const SAFE_TYPES = {
+  SafeTx: [
+    { name: 'to',             type: 'address' },
+    { name: 'value',          type: 'uint256' },
+    { name: 'data',           type: 'bytes'   },
+    { name: 'operation',      type: 'uint8'   },
+    { name: 'safeTxGas',      type: 'uint256' },
+    { name: 'baseGas',        type: 'uint256' },
+    { name: 'gasPrice',       type: 'uint256' },
+    { name: 'gasToken',       type: 'address' },
+    { name: 'refundReceiver', type: 'address' },
+    { name: 'nonce',          type: 'uint256' },
+  ]
+}
+
+// ── State ────────────────────────────────────────────────────────────────────
+let provider, signer, account
+let safeOwners = []
+let refreshTimer = null
+
+// ── Wallet ───────────────────────────────────────────────────────────────────
+async function connectWallet() {
+  if (!window.ethereum) { toast('MetaMask not detected.', 'error'); return }
+  try {
+    provider = new ethers.providers.Web3Provider(window.ethereum)
+    const accounts = await provider.send('eth_requestAccounts', [])
+    account = accounts[0]
+
+    const net = await provider.getNetwork()
+    if (net.chainId !== CONFIG.chainId) {
+      try {
+        await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: CONFIG.chainIdHex }] })
+      } catch(e) {
+        if (e.code === 4902) await window.ethereum.request({ method: 'wallet_addEthereumChain', params: [{
+          chainId: CONFIG.chainIdHex, chainName: CONFIG.chainName,
+          rpcUrls: ['https://mainnet.base.org'],
+          nativeCurrency: { name:'ETH', symbol:'ETH', decimals:18 },
+          blockExplorerUrls: [CONFIG.explorerUrl],
+        }]})
+      }
+      provider = new ethers.providers.Web3Provider(window.ethereum)
+    }
+
+    signer = provider.getSigner()
+    await onConnected()
+    window.ethereum.on('accountsChanged', a => { account = a[0]; location.reload() })
+    window.ethereum.on('chainChanged', () => location.reload())
+  } catch(e) { toast('Connection failed: ' + (e.message || e), 'error') }
+}
+
+async function onConnected() {
+  // Fetch Safe owners from API
+  try {
+    const info = await fetchSafeInfo()
+    safeOwners = info.owners.map(o => o.toLowerCase())
+  } catch(e) {
+    toast('Could not reach Safe API — check connection.', 'warn')
+    safeOwners = []
+  }
+
+  document.getElementById('wallet-btn').textContent = shortAddr(account)
+  document.getElementById('wallet-btn').classList.add('connected')
+  document.getElementById('connect-prompt').style.display = 'none'
+
+  if (!safeOwners.includes(account.toLowerCase())) {
+    document.getElementById('not-signer').style.display = 'block'
+    document.getElementById('not-signer-addr').textContent = shortAddr(account)
+    return
+  }
+
+  document.getElementById('admin-content').style.display = 'block'
+  await refreshAll()
+  refreshTimer = setInterval(refreshAll, 20000)
+}
+
+// ── Safe API ─────────────────────────────────────────────────────────────────
+async function fetchSafeInfo() {
+  const res = await fetch(`${CONFIG.safeApi}/api/v1/safes/${CONFIG.safeAddress}/`)
+  if (!res.ok) throw new Error('Safe API unreachable')
+  return res.json()
+}
+
+async function fetchPendingTxs() {
+  const res = await fetch(`${CONFIG.safeApi}/api/v1/safes/${CONFIG.safeAddress}/multisig-transactions/?executed=false&limit=10`)
+  if (!res.ok) return []
+  const data = await res.json()
+  return data.results || []
+}
+
+// ── Core: propose a Safe transaction ─────────────────────────────────────────
+async function proposeSafeTx(to, calldata, label) {
+  toast(`Building Safe proposal: ${label}...`, 'info')
+
+  const info = await fetchSafeInfo()
+  const nonce = info.nonce
+
+  const safeTx = {
+    to,
+    value:          '0',
+    data:           calldata,
+    operation:      0,
+    safeTxGas:      '0',
+    baseGas:        '0',
+    gasPrice:       '0',
+    gasToken:       '0x0000000000000000000000000000000000000000',
+    refundReceiver: '0x0000000000000000000000000000000000000000',
+    nonce,
+  }
+
+  const domain = { chainId: CONFIG.chainId, verifyingContract: CONFIG.safeAddress }
+  const hash   = ethers.utils._TypedDataEncoder.hash(domain, SAFE_TYPES, safeTx)
+
+  let signature
+  try {
+    signature = await signer._signTypedData(domain, SAFE_TYPES, safeTx)
+  } catch(e) {
+    throw new Error('Signing rejected: ' + (e.message || e))
+  }
+
+  const body = { ...safeTx, contractTransactionHash: hash, sender: ethers.utils.getAddress(account), signature, origin: 'Lorica Admin Console' }
+
+  const res = await fetch(`${CONFIG.safeApi}/api/v1/safes/${CONFIG.safeAddress}/multisig-transactions/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+
+  if (!res.ok) {
+    const err = await res.text()
+    throw new Error(`Safe API error: ${err}`)
+  }
+
+  log(`Proposed: ${label} (nonce ${nonce})`)
+  toast(`✓ Proposed to Safe: ${label}. Other signers can now confirm.`, 'ok')
+  setTimeout(refreshPending, 2000)
+}
+
+// ── Admin actions ─────────────────────────────────────────────────────────────
+async function doPause() {
+  try { await proposeSafeTx(CONFIG.addr.core, IFACE.core.encodeFunctionData('pause'), 'Pause Core') }
+  catch(e) { toast(e.message, 'error') }
+}
+
+async function doUnpause() {
+  try { await proposeSafeTx(CONFIG.addr.core, IFACE.core.encodeFunctionData('unpause'), 'Unpause Core') }
+  catch(e) { toast(e.message, 'error') }
+}
+
+async function doEmergencyWithdraw() {
+  if (!confirm('This drains ALL user funds to the multisig and pauses the contract. Are you sure?')) return
+  try { await proposeSafeTx(CONFIG.addr.core, IFACE.core.encodeFunctionData('emergencyWithdraw', [CONFIG.addr.usdc]), 'Emergency Withdraw USDC') }
+  catch(e) { toast(e.message, 'error') }
+}
+
+async function doSetDeposits(enabled) {
+  try { await proposeSafeTx(CONFIG.addr.core, IFACE.core.encodeFunctionData('setDepositsEnabled', [enabled]), `${enabled ? 'Enable' : 'Disable'} Deposits`) }
+  catch(e) { toast(e.message, 'error') }
+}
+
+async function doAddFounder() {
+  const addr = document.getElementById('add-founder-addr').value.trim()
+  if (!ethers.utils.isAddress(addr)) { toast('Invalid address.', 'warn'); return }
+  try {
+    await proposeSafeTx(CONFIG.addr.registry, IFACE.registry.encodeFunctionData('addFounder', [addr]), `Add Founder ${shortAddr(addr)}`)
+    document.getElementById('add-founder-addr').value = ''
+  } catch(e) { toast(e.message, 'error') }
+}
+
+async function doRemoveFounder() {
+  const addr = document.getElementById('remove-founder-addr').value.trim()
+  if (!ethers.utils.isAddress(addr)) { toast('Invalid address.', 'warn'); return }
+  if (!confirm(`Remove ${shortAddr(addr)} from Founders Ring?`)) return
+  try {
+    await proposeSafeTx(CONFIG.addr.registry, IFACE.registry.encodeFunctionData('removeFounder', [addr]), `Remove Founder ${shortAddr(addr)}`)
+    document.getElementById('remove-founder-addr').value = ''
+  } catch(e) { toast(e.message, 'error') }
+}
+
+async function doResolveEvent() {
+  const id = Number(document.getElementById('resolve-event-id').value)
+  if (!id) { toast('Enter an event ID.', 'warn'); return }
+  try { await proposeSafeTx(CONFIG.addr.claimsEngine, IFACE.claimsEngine.encodeFunctionData('resolveEvent', [id]), `Resolve Depeg Event #${id}`) }
+  catch(e) { toast(e.message, 'error') }
+}
+
+async function doSetClaimEligibilityDelay() {
+  const secs = parseInt(document.getElementById('claim-delay-seconds').value)
+  if (isNaN(secs) || secs < 0) { toast('Enter a valid number of seconds.', 'warn'); return }
+  const label = secs >= 86400 ? `${Math.round(secs/86400)}d` : secs >= 3600 ? `${Math.round(secs/3600)}h` : `${secs}s`
+  if (secs < 60 && !confirm(`Claim delay of ${secs} seconds is very short. Continue?`)) return
+  try {
+    await proposeSafeTx(CONFIG.addr.registry, IFACE.registry.encodeFunctionData('setClaimEligibilityDelay', [secs]), `Set Claim Eligibility Delay: ${label}`)
+    document.getElementById('claim-delay-seconds').value = ''
+  } catch(e) { toast(e.message, 'error') }
+}
+
+async function doSetWithdrawalLock() {
+  const secs = parseInt(document.getElementById('lock-seconds').value)
+  if (isNaN(secs) || secs < 0) { toast('Enter a valid number of seconds.', 'warn'); return }
+  const label = secs >= 86400
+    ? `Set Withdrawal Lock: ${Math.round(secs/86400)}d`
+    : secs >= 3600
+      ? `Set Withdrawal Lock: ${Math.round(secs/3600)}h`
+      : `Set Withdrawal Lock: ${secs}s`
+  if (secs < 60 && !confirm(`Lock period of ${secs} seconds is very short. Continue?`)) return
+  try {
+    await proposeSafeTx(CONFIG.addr.registry, IFACE.registry.encodeFunctionData('setWithdrawalLock', [secs]), label)
+    document.getElementById('lock-seconds').value = ''
+  } catch(e) { toast(e.message, 'error') }
+}
+
+async function doPauseCE() {
+  try { await proposeSafeTx(CONFIG.addr.claimsEngine, IFACE.claimsEngine.encodeFunctionData('pause'), 'Pause Claims Engine') }
+  catch(e) { toast(e.message, 'error') }
+}
+
+async function doUnpauseCE() {
+  try { await proposeSafeTx(CONFIG.addr.claimsEngine, IFACE.claimsEngine.encodeFunctionData('unpause'), 'Unpause Claims Engine') }
+  catch(e) { toast(e.message, 'error') }
+}
+
+// ── Refresh ───────────────────────────────────────────────────────────────────
+async function refreshAll() {
+  await Promise.all([ refreshStatus(), refreshPending(), refreshFounders() ])
+}
+
+async function refreshStatus() {
+  try {
+    const rpc = new ethers.providers.JsonRpcProvider('https://mainnet.base.org')
+    const core = new ethers.Contract(CONFIG.addr.core, IFACE.core, rpc)
+    const reg  = new ethers.Contract(CONFIG.addr.registry, IFACE.registry, rpc)
+
+    const [paused, depositsEnabled, founderCount, totalDeposited, lockSecs, claimDelaySecs] = await Promise.all([
+      core.paused(),
+      core.depositsEnabled(),
+      reg.founderCount(),
+      reg.totalDeposited(),
+      reg.withdrawalLock(),
+      reg.claimEligibilityDelay(),
+    ])
+
+    document.getElementById('s-paused').innerHTML   = paused ? '<span class="bad">PAUSED</span>' : '<span class="ok">Active</span>'
+    document.getElementById('s-deposits').innerHTML = depositsEnabled ? '<span class="ok">Open</span>' : '<span class="warn">Disabled</span>'
+    document.getElementById('s-founders').textContent = founderCount.toString() + ' / 10'
+    document.getElementById('s-total').textContent    = '$' + fmt6(totalDeposited)
+
+    const ls = lockSecs.toNumber()
+    const lockLabel = ls >= 86400 ? `${Math.round(ls/86400)}d` : ls >= 3600 ? `${Math.round(ls/3600)}h` : `${ls}s`
+    const cd = claimDelaySecs.toNumber()
+    const cdLabel = cd >= 86400 ? `${Math.round(cd/86400)}d` : cd >= 3600 ? `${Math.round(cd/3600)}h` : `${cd}s`
+    const cdEl = document.getElementById('s-claim-delay')
+    if (cdEl) cdEl.innerHTML = cd === 7776000 ? `<span class="ok">${cdLabel}</span>` : `<span class="warn">${cdLabel}</span>`
+
+    const lockEl = document.getElementById('s-lock')
+    if (lockEl) lockEl.innerHTML = ls === 2592000 ? `<span class="ok">${lockLabel}</span>` : `<span class="warn">${lockLabel}</span>`
+  } catch(e) { /* silent — RPC hiccup */ }
+}
+
+async function refreshPending() {
+  try {
+    const txs = await fetchPendingTxs()
+    const container = document.getElementById('pending-list')
+    document.getElementById('pending-count').textContent = txs.length ? `(${txs.length})` : ''
+
+    if (!txs.length) {
+      container.innerHTML = '<div style="color:var(--muted);font-size:13px;">No pending transactions.</div>'
+      return
+    }
+
+    const info = await fetchSafeInfo()
+    const threshold = info.threshold
+
+    container.innerHTML = txs.map(tx => {
+      const confs   = tx.confirmations?.length || 0
+      const ready   = confs >= threshold
+      const label   = decodeTxLabel(tx)
+      const age     = timeSince(tx.submissionDate)
+      return `
+        <div class="pending-tx">
+          <div class="pending-header">
+            <span class="pending-title">${label}</span>
+            <span class="conf-badge ${ready ? 'ready' : ''}">${confs}/${threshold} sigs${ready ? ' ✓ ready' : ''}</span>
+          </div>
+          <div class="pending-meta">
+            Nonce ${tx.nonce} &nbsp;·&nbsp; ${age} &nbsp;·&nbsp;
+            <a href="${CONFIG.safeAppUrl}/transactions/queue" target="_blank" style="color:var(--accent);">Confirm in Safe ↗</a>
+          </div>
+        </div>`
+    }).join('')
+  } catch(e) { /* silent */ }
+}
+
+async function refreshFounders() {
+  try {
+    const rpc = new ethers.providers.JsonRpcProvider('https://mainnet.base.org')
+    const reg = new ethers.Contract(CONFIG.addr.registry, IFACE.registry, rpc)
+    const count = (await reg.founderCount()).toNumber()
+
+    // We don't have an enumerable list on-chain, but we can check known addresses.
+    // For now, show count and note. When founders join, their addresses appear in
+    // Basescan event logs for addFounder — link there.
+    document.getElementById('founders-list').innerHTML = `
+      <div class="founder-row">
+        <span style="color:var(--muted);">${count} founder${count !== 1 ? 's' : ''} registered. View addresses via
+        <a href="${CONFIG.explorerUrl}/address/${CONFIG.addr.registry}#events" target="_blank" style="color:var(--accent);">Registry events ↗</a></span>
+      </div>`
+  } catch(e) { /* silent */ }
+}
+
+// ── Decode tx calldata to human label ────────────────────────────────────────
+function decodeTxLabel(tx) {
+  if (!tx.data || tx.data === '0x') return `ETH Transfer to ${shortAddr(tx.to)}`
+  try {
+    const ifaces = [
+      { iface: IFACE.core,         label: 'Core' },
+      { iface: IFACE.registry,     label: 'Registry' },
+      { iface: IFACE.claimsEngine, label: 'ClaimsEngine' },
+    ]
+    for (const { iface, label } of ifaces) {
+      try {
+        const parsed = iface.parseTransaction({ data: tx.data })
+        return `${label}: ${parsed.name}(${parsed.args.map(a => shortVal(a)).join(', ')})`
+      } catch(_) {}
+    }
+  } catch(_) {}
+  return `Call to ${shortAddr(tx.to)}`
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function fmt6(bn) {
+  return parseFloat(ethers.utils.formatUnits(bn, 6)).toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 })
+}
+function shortAddr(a) { return a ? a.slice(0,6)+'...'+a.slice(-4) : '' }
+function shortVal(v) {
+  const s = v.toString()
+  if (ethers.utils.isAddress(s)) return shortAddr(s)
+  if (s.length > 12) return s.slice(0,8)+'...'
+  return s
+}
+function timeSince(dateStr) {
+  const s = Math.floor((Date.now() - new Date(dateStr)) / 1000)
+  if (s < 60) return `${s}s ago`
+  if (s < 3600) return `${Math.floor(s/60)}m ago`
+  return `${Math.floor(s/3600)}h ago`
+}
+
+function toast(msg, type='info') {
+  const el = document.createElement('div')
+  el.className = `toast ${type}`
+  el.textContent = msg
+  document.getElementById('toast-container').appendChild(el)
+  setTimeout(() => el.remove(), type === 'error' ? 7000 : 4500)
+}
+
+function log(msg) {
+  const c = document.getElementById('activity-log')
+  const first = c.querySelector('.log-entry')
+  if (first && first.textContent.includes('Admin actions')) first.remove()
+  const el = document.createElement('div')
+  el.className = 'log-entry'
+  el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`
+  c.insertBefore(el, c.firstChild)
+}
+
+// Auto-connect
+window.addEventListener('load', async () => {
+  if (window.ethereum) {
+    const accounts = await window.ethereum.request({ method: 'eth_accounts' })
+    if (accounts.length > 0) connectWallet()
+  }
+})
+</script>
+</body>
+</html>

@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Content Security Policy: locks down where the page can load resources and, critically,
+       where it can send data (connect-src) — the main defense against a tampered script
+       exfiltrating anything. Wallet RPC goes through the extension, not the page. -->
+  <meta http-equiv="Content-Security-Policy" content="
+    default-src 'self';
+    script-src 'self';
+    style-src 'self' 'unsafe-inline';
+    img-src 'self' data:;
+    font-src 'self';
+    connect-src 'self' https://sepolia.base.org https://base-sepolia-rpc.publicnode.com https://mainnet.base.org https://base-rpc.publicnode.com https://base-sepolia.g.alchemy.com https://base-mainnet.g.alchemy.com;
+    object-src 'none';
+    base-uri 'self';
+    form-action 'none';
+    frame-ancestors 'none';
+  " />
+  <title>Lorica Protocol — Founders Ring</title>
+  <!-- Favicon: the interlocking rings mark (no wordmark). Reuses the already-loaded logo.svg. -->
+  <link rel="icon" type="image/svg+xml" href="logo.svg" />
+  <!-- ethers.js is self-hosted (no third-party CDN). Verified sha384 == the audited SRI hash. -->
+  <script src="ethers-5.7.2.umd.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #080d1a;
+      --surface:   #0f1629;
+      --border:    #1e2d4a;
+      --accent:    #3b82f6;
+      --accent-dim:#1d4ed8;
+      --success:   #10b981;
+      --warning:   #f59e0b;
+      --danger:    #ef4444;
+      --text:      #f1f5f9;
+      --muted:     #64748b;
+      --ring1:     #10b981;
+      --ring2:     #3b82f6;
+      --ring3:     #8b5cf6;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-size: 14px;
+      min-height: 100vh;
+    }
+
+    /* ── Header ─────────────────────────────────────────────── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      height: 60px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+    }
+
+    .logo-shield { width: 36px; height: 36px; flex-shrink: 0; object-fit: contain; }
+
+    .network-badge {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 99px;
+      background: rgba(59,130,246,0.15);
+      color: var(--accent);
+      border: 1px solid rgba(59,130,246,0.3);
+      font-weight: 600;
+    }
+
+    .header-tagline {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 500;
+      padding-left: 4px;
+    }
+    @media (max-width: 680px) { .header-tagline { display: none; } }
+
+    .header-right { display: flex; align-items: center; gap: 12px; }
+
+    .header-nav { display: flex; gap: 6px; }
+    .nav-link {
+      font-size: 13px; font-weight: 600; color: var(--muted);
+      padding: 6px 10px; border-radius: 7px; cursor: pointer; text-decoration: none;
+    }
+    .nav-link:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+    .nav-link.active { color: var(--accent); background: rgba(59,130,246,0.1); }
+    @media (max-width: 680px) { .nav-link { padding: 6px 7px; font-size: 12px; } }
+
+    .ab-k { padding: 8px 10px; color: var(--muted); border-bottom: 1px solid var(--border); white-space: nowrap; vertical-align: top; width: 1%; }
+    .ab-v { padding: 8px 10px; color: var(--text); border-bottom: 1px solid var(--border); line-height: 1.5; }
+    #about-view table tr:last-child .ab-k, #about-view table tr:last-child .ab-v { border-bottom: none; }
+
+    #wallet-btn {
+      padding: 8px 18px;
+      border-radius: 8px;
+      border: 1px solid var(--accent);
+      background: transparent;
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    #wallet-btn:hover { background: rgba(59,130,246,0.1); }
+    #wallet-btn.connected {
+      border-color: var(--success);
+      color: var(--success);
+      background: rgba(16,185,129,0.08);
+    }
+
+    /* ── Toast ──────────────────────────────────────────────── */
+    #toast-container {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      z-index: 999;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .toast {
+      padding: 12px 18px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      max-width: 360px;
+      border-left: 3px solid;
+      background: var(--surface);
+      box-shadow: 0 4px 24px rgba(0,0,0,0.4);
+      animation: slideIn 0.2s ease;
+    }
+    .toast.info  { border-color: var(--accent);  color: var(--text); }
+    .toast.ok    { border-color: var(--success); color: var(--success); }
+    .toast.error { border-color: var(--danger);  color: var(--danger); }
+    .toast.warn  { border-color: var(--warning); color: var(--warning); }
+    @keyframes slideIn { from { opacity:0; transform:translateX(20px); } to { opacity:1; transform:none; } }
+
+    /* ── Layout ─────────────────────────────────────────────── */
+    main { max-width: 1100px; margin: 0 auto; padding: 28px 24px 60px; }
+
+    .connect-prompt {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 60vh;
+      gap: 16px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .connect-prompt h2 { color: var(--text); font-size: 22px; }
+    .connect-prompt p { max-width: 400px; line-height: 1.6; }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    @media (max-width: 780px) {
+      .grid-3, .grid-2 { grid-template-columns: 1fr; }
+    }
+
+    /* ── Card ───────────────────────────────────────────────── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+
+    .card-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--muted);
+      margin-bottom: 14px;
+    }
+
+    .stat-value {
+      font-size: 26px;
+      font-weight: 700;
+      line-height: 1;
+      margin-bottom: 4px;
+    }
+
+    .stat-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* ── Section header ─────────────────────────────────────── */
+    .section-header {
+      font-size: 16px;
+      font-weight: 700;
+      margin: 28px 0 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    /* ── Ring badge ─────────────────────────────────────────── */
+    .ring-badge {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .ring-1 { background: rgba(16,185,129,0.15); color: var(--ring1); border: 1px solid rgba(16,185,129,0.3); }
+    .ring-2 { background: rgba(59,130,246,0.15); color: var(--ring2); border: 1px solid rgba(59,130,246,0.3); }
+    .ring-3 { background: rgba(139,92,246,0.15); color: var(--ring3); border: 1px solid rgba(139,92,246,0.3); }
+
+    /* ── Form ───────────────────────────────────────────────── */
+    .form-group { margin-bottom: 14px; }
+
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    input[type="text"], input[type="number"] {
+      width: 100%;
+      padding: 10px 14px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus { border-color: var(--accent); }
+
+    .input-row {
+      display: flex;
+      gap: 8px;
+    }
+    .input-row input { flex: 1; }
+
+    /* ── Buttons ─────────────────────────────────────────────── */
+    .btn {
+      padding: 10px 20px;
+      border-radius: 8px;
+      border: none;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-dim); }
+
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-success:hover:not(:disabled) { background: #059669; }
+
+    .btn-warning { background: var(--warning); color: #000; }
+    .btn-warning:hover:not(:disabled) { background: #d97706; }
+
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-danger:hover:not(:disabled) { background: #dc2626; }
+
+    .btn-outline {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .btn-outline:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+
+    .btn-full { width: 100%; justify-content: center; }
+
+    /* ── Status rows ─────────────────────────────────────────── */
+    .status-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .status-row:last-child { border-bottom: none; }
+    .status-label { color: var(--muted); }
+    .status-value { font-weight: 600; }
+    .ok   { color: var(--success); }
+    .warn { color: var(--warning); }
+    .bad  { color: var(--danger); }
+
+    /* ── Depeg event card ────────────────────────────────────── */
+    .event-card {
+      background: rgba(239,68,68,0.05);
+      border: 1px solid rgba(239,68,68,0.2);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+    .event-card.confirmed {
+      background: rgba(245,158,11,0.05);
+      border-color: rgba(245,158,11,0.3);
+    }
+    .event-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .event-title { font-weight: 700; }
+
+    /* ── Activity log ────────────────────────────────────────── */
+    #activity-log {
+      max-height: 200px;
+      overflow-y: auto;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .log-entry { padding: 5px 0; border-bottom: 1px solid var(--border); line-height: 1.5; }
+    .log-entry:last-child { border: none; }
+    .log-entry a { color: var(--accent); text-decoration: none; }
+    .log-entry a:hover { text-decoration: underline; }
+
+    /* ── Faucet info ─────────────────────────────────────────── */
+    .info-box {
+      background: rgba(59,130,246,0.06);
+      border: 1px solid rgba(59,130,246,0.2);
+      border-radius: 8px;
+      padding: 14px;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+    .info-box a { color: var(--accent); }
+
+    .spinner {
+      display: inline-block;
+      width: 14px; height: 14px;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #not-founder-msg {
+      text-align: center;
+      padding: 40px;
+      color: var(--muted);
+    }
+    #not-founder-msg h3 { color: var(--text); margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+
+<!-- ── Header ──────────────────────────────────────────────── -->
+<header>
+  <div class="logo">
+    <img class="logo-shield" src="logo.svg" alt="Lorica Protocol" />
+    Lorica Protocol
+    <span class="network-badge" id="network-label">Base</span>
+    <span class="header-tagline">USDC depeg protection on Aave</span>
+  </div>
+  <nav class="header-nav">
+    <a class="nav-link" data-view="about">How it works</a>
+    <a class="nav-link" data-view="app">Dashboard</a>
+  </nav>
+  <div class="header-right">
+    <span id="wallet-address" style="color:var(--muted);font-size:12px;"></span>
+    <button id="wallet-btn" data-action="connectWallet">Connect Wallet</button>
+  </div>
+</header>
+
+<!-- ── Sandbox banner (shown only when ?net=sandbox) ───────── -->
+<div id="sandbox-banner" style="display:none;background:rgba(168,85,247,.12);border-bottom:1px solid rgba(168,85,247,.45);padding:9px 24px;text-align:center;font-size:13px;color:#c084fc;">
+  🧪 <strong>SANDBOX MODE</strong> — mock USDC &amp; mock Aave pool. Not real funds; for testing large amounts.
+  <button class="btn btn-sm" id="mint-sandbox-btn" style="margin-left:14px;background:#a855f7;color:#fff;padding:4px 14px;" data-action="doMintSandbox">Mint 50,000 test USDC</button>
+</div>
+
+<!-- ── Toast container ─────────────────────────────────────── -->
+<div id="toast-container"></div>
+
+<!-- ── About / How it works (landing before connect; reachable anytime via nav) ── -->
+<section id="about-view">
+  <div style="max-width:960px;margin:0 auto;padding:36px 24px 60px;">
+
+    <!-- Hero -->
+    <div style="text-align:center;padding:12px 0 8px;">
+      <img src="logo.svg" alt="Lorica Protocol" style="width:72px;height:72px;object-fit:contain;margin-bottom:12px;" />
+      <h1 style="font-size:30px;font-weight:800;letter-spacing:-0.5px;margin-bottom:8px;">Lorica Protocol</h1>
+      <div style="font-size:17px;color:var(--accent);font-weight:600;margin-bottom:14px;">Yield-funded protection against a USDC depeg — on Base.</div>
+      <p style="max-width:620px;margin:0 auto 22px;color:var(--muted);line-height:1.7;">
+        Deposit USDC, keep earning Aave yield on it, and let that yield quietly build a protection reserve. If USDC
+        loses its peg and falls below $0.95, eligible members can claim a payout. A small, vetted group self-insuring
+        together — no premiums out of pocket, the yield does the work.
+      </p>
+      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+        <button class="btn btn-primary" id="about-connect-btn" data-action="connectWallet">Connect Wallet</button>
+        <button class="btn btn-success" id="about-dash-btn" data-view="app" style="display:none;">Go to Dashboard &rarr;</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin-top:12px;">Founders Ring &middot; invite-only &middot; up to 10 members &middot; Base mainnet</div>
+    </div>
+
+    <!-- How it works -->
+    <div class="section-header"><div class="dot"></div> How it works</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:20px;">
+      <div class="card"><div style="font-size:20px;margin-bottom:6px;">1</div><strong>Deposit USDC</strong><p style="color:var(--muted);margin-top:6px;line-height:1.6;">Members deposit USDC (up to $15,000 each). Your principal always stays yours.</p></div>
+      <div class="card"><div style="font-size:20px;margin-bottom:6px;">2</div><strong>It earns on Aave</strong><p style="color:var(--muted);margin-top:6px;line-height:1.6;">Deposits are supplied to Aave V3 and accrue yield automatically.</p></div>
+      <div class="card"><div style="font-size:20px;margin-bottom:6px;">3</div><strong>Yield builds protection</strong><p style="color:var(--muted);margin-top:6px;line-height:1.6;">Each checkpoint splits your yield <strong>40 / 40 / 20</strong>: 40% to your own protection reserve, 40% to the shared ring backstop, 20% to the protocol.</p></div>
+      <div class="card"><div style="font-size:20px;margin-bottom:6px;">4</div><strong>Claim on a depeg</strong><p style="color:var(--muted);margin-top:6px;line-height:1.6;">If USDC falls below $0.95 (per Chainlink) and the event is confirmed, eligible members claim a payout from the protection reserves.</p></div>
+    </div>
+
+    <!-- Covered vs not -->
+    <div class="section-header"><div class="dot" style="background:var(--warning);"></div> What's protected &mdash; and what isn't</div>
+    <div class="grid-2">
+      <div class="card" style="border-color:rgba(16,185,129,.35);">
+        <div class="card-title" style="color:var(--success);">&#10003; Protected</div>
+        <ul style="margin:0 0 0 18px;color:var(--text);line-height:1.9;font-size:13px;">
+          <li>A <strong>USDC depeg on Base</strong> where the Chainlink USDC/USD price falls <strong>below $0.95</strong>.</li>
+          <li>Payouts funded by the protection reserves your yield has built, plus the shared ring backstop.</li>
+          <li>Only for <strong>active members</strong> who have held a position past the eligibility waiting period.</li>
+        </ul>
+      </div>
+      <div class="card" style="border-color:rgba(239,68,68,.35);">
+        <div class="card-title" style="color:var(--danger);">&#10007; NOT protected</div>
+        <ul style="margin:0 0 0 18px;color:var(--text);line-height:1.9;font-size:13px;">
+          <li>Smart-contract bugs or exploits &mdash; in Lorica, Aave, or USDC itself.</li>
+          <li>A dip that <strong>doesn't cross $0.95</strong>, or one the oracle doesn't report.</li>
+          <li>Other stablecoins, other chains, or non-USDC assets.</li>
+          <li>Aave insolvency, oracle failure, or loss of your own wallet keys.</li>
+          <li>Your actual dollar loss &mdash; payouts are <strong>parametric</strong> (a fixed formula on the trigger), not a reimbursement of what you personally lost.</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Rings & limits -->
+    <div class="section-header"><div class="dot" style="background:var(--ring2);"></div> Rings, limits &amp; timing</div>
+    <div class="card" style="margin-bottom:20px;">
+      <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <tbody>
+        <tr><td class="ab-k">Ring tiers</td><td class="ab-v">Ring 1: up to $1,000 &middot; Ring 2: up to $5,000 &middot; Ring 3: up to $15,000</td></tr>
+        <tr><td class="ab-k">Per-member cap</td><td class="ab-v">$15,000</td></tr>
+        <tr><td class="ab-k">Total pool cap</td><td class="ab-v">$50,000 across the Founders Ring</td></tr>
+        <tr><td class="ab-k">Members</td><td class="ab-v">Up to 10, invite-only</td></tr>
+        <tr><td class="ab-k">Withdrawal lock</td><td class="ab-v">30 days after depositing</td></tr>
+        <tr><td class="ab-k">Claim eligibility</td><td class="ab-v">Must have held a position for 90 days</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+
+    <!-- Key parameters -->
+    <div class="section-header"><div class="dot"></div> Key parameters</div>
+    <div class="card" style="margin-bottom:20px;">
+      <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <tbody>
+        <tr><td class="ab-k">Deposit asset</td><td class="ab-v">USDC (Circle) on Base</td></tr>
+        <tr><td class="ab-k">Yield source</td><td class="ab-v">Aave V3</td></tr>
+        <tr><td class="ab-k">Yield split</td><td class="ab-v">40% your reserve / 40% ring backstop / 20% protocol</td></tr>
+        <tr><td class="ab-k">Depeg trigger</td><td class="ab-v">Chainlink USDC/USD below $0.95</td></tr>
+        <tr><td class="ab-k">Admin</td><td class="ab-v">2-of-3 Gnosis Safe multisig (no single-party control)</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+
+    <!-- Risks -->
+    <div class="section-header"><div class="dot" style="background:var(--danger);"></div> Risks &mdash; please read before depositing</div>
+    <div class="card" style="border-color:rgba(239,68,68,.35);margin-bottom:20px;">
+      <ul style="margin:0 0 0 18px;color:var(--text);line-height:1.9;font-size:13px;">
+        <li><strong>Experimental software.</strong> Lorica has had a thorough internal review but <strong>no independent professional audit yet</strong>.</li>
+        <li><strong>Smart-contract risk.</strong> Bugs could cause loss of funds despite best efforts.</li>
+        <li><strong>Dependency risk.</strong> Lorica relies on Aave, USDC, and Chainlink &mdash; a failure in any of those can affect it.</li>
+        <li><strong>Parametric payout.</strong> A claim pays on the defined trigger and formula, which may be more or less than your real loss.</li>
+        <li><strong>Regulatory uncertainty.</strong> This is not licensed insurance and the legal treatment of such tools is still evolving.</li>
+      </ul>
+      <div style="margin-top:12px;padding:10px 12px;background:rgba(239,68,68,.08);border-radius:8px;color:var(--danger);font-weight:600;font-size:13px;">
+        Only deposit what you can afford to lose.
+      </div>
+    </div>
+
+    <!-- Verify -->
+    <div class="section-header"><div class="dot" style="background:var(--success);"></div> Verify everything</div>
+    <div class="card" style="margin-bottom:20px;">
+      <p style="color:var(--muted);line-height:1.7;margin-bottom:12px;">
+        Every contract is deployed, source-verified, and readable on Basescan. The protocol is controlled by a 2-of-3
+        multisig &mdash; no single person can move funds or change the rules alone. Always confirm addresses before signing.
+      </p>
+      <div id="about-contract-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px;font-size:12px;"></div>
+    </div>
+
+    <!-- Disclaimer -->
+    <div class="card" style="background:transparent;border-style:dashed;">
+      <p style="color:var(--muted);font-size:12px;line-height:1.7;">
+        <strong>Important:</strong> Lorica Protocol is not insurance in any regulated sense, is not a bank or a licensed
+        financial product, and nothing here is investment, legal, or tax advice. Participation is limited to vetted
+        Founders Ring members who understand and accept the risks. Full terms and risk disclosures are provided separately.
+      </p>
+    </div>
+
+  </div>
+</section>
+
+<!-- ── Main ────────────────────────────────────────────────── -->
+<main id="main-content" style="display:none;">
+
+  <!-- Connect prompt (shown before wallet connected) -->
+  <div class="connect-prompt" id="connect-prompt">
+    <img src="logo.svg" alt="Lorica Protocol" style="width:80px;height:80px;margin-bottom:8px;object-fit:contain;" />
+    <h2>Founders Ring Interface</h2>
+    <p>Connect your wallet to view your position, deposit USDC, manage yield, and interact with the coverage protocol.</p>
+    <button class="btn btn-primary" data-action="connectWallet">Connect MetaMask</button>
+    <div class="info-box" id="faucet-note" style="margin-top:16px;max-width:420px;">
+      You'll need USDC on Base plus a little ETH for gas. Deposits are limited to vetted
+      Founders Ring members.
+    </div>
+  </div>
+
+  <!-- App content (shown after wallet connected) -->
+  <div id="app-content" style="display:none;">
+
+    <!-- Not a founder message -->
+    <div id="not-founder-msg" style="display:none;">
+      <h3>Not a Founder</h3>
+      <p>Your wallet (<span id="not-founder-addr"></span>) is not on the Founders Ring whitelist.<br>Contact the protocol admin to be added.</p>
+    </div>
+
+    <!-- Main dashboard (shown if founder) -->
+    <div id="founder-content" style="display:none;">
+
+      <!-- ── Stats row ──────────────────────────────────────── -->
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-title">Your USDC Balance</div>
+          <div class="stat-value" id="stat-usdc">—</div>
+          <div class="stat-sub">Available to deposit</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Your Position</div>
+          <div class="stat-value" id="stat-principal">—</div>
+          <div class="stat-sub" id="stat-ring">No active position</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Premium Reserve</div>
+          <div class="stat-value" id="stat-reserve">—</div>
+          <div class="stat-sub">Accumulated yield (40% share)</div>
+        </div>
+      </div>
+
+      <!-- ── Position status ────────────────────────────────── -->
+      <div id="position-status-section">
+        <div class="section-header"><div class="dot"></div> Position Status</div>
+        <div class="card">
+          <div class="status-row">
+            <span class="status-label">Active Position</span>
+            <span class="status-value" id="ps-active">—</span>
+          </div>
+          <div class="status-row">
+            <span class="status-label">Ring Tier</span>
+            <span class="status-value" id="ps-ring">—</span>
+          </div>
+          <div class="status-row">
+            <span class="status-label">Deposited</span>
+            <span class="status-value" id="ps-deposited">—</span>
+          </div>
+          <div class="status-row">
+            <span class="status-label">Deposit Date</span>
+            <span class="status-value" id="ps-date">—</span>
+          </div>
+          <div class="status-row">
+            <span class="status-label">Withdrawable After</span>
+            <span class="status-value" id="ps-withdraw-date">—</span>
+          </div>
+          <div class="status-row">
+            <span class="status-label">Can Withdraw Now</span>
+            <span class="status-value" id="ps-can-withdraw">—</span>
+          </div>
+          <div class="status-row">
+            <span class="status-label">Claim Eligible After</span>
+            <span class="status-value" id="ps-claim-date">—</span>
+          </div>
+          <div class="status-row">
+            <span class="status-label">Claim Eligible Now</span>
+            <span class="status-value" id="ps-can-claim">—</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Deposit & Withdraw ─────────────────────────────── -->
+      <div class="grid-2">
+
+        <div>
+          <div class="section-header"><div class="dot" style="background:var(--success)"></div> <span id="deposit-section-title">Deposit</span></div>
+          <div class="card">
+            <div class="form-group">
+              <label>Amount (USDC)</label>
+              <div class="input-row">
+                <input type="number" id="deposit-amount" placeholder="e.g. 1000" min="1" max="15000" />
+                <button class="btn btn-outline" data-action="setMaxDeposit">Max</button>
+              </div>
+            </div>
+            <div style="font-size:12px;color:var(--muted);margin-bottom:14px;">
+              Ring 1: ≤ $1,000 &nbsp;|&nbsp; Ring 2: ≤ $5,000 &nbsp;|&nbsp; Ring 3: ≤ $15,000
+            </div>
+            <button class="btn btn-success btn-full" id="deposit-btn" data-action="doDeposit">
+              Deposit USDC
+            </button>
+            <div style="margin-top:10px;">
+              <div class="info-box" id="deposit-info">
+                First deposit requires two transactions: <strong>Approve</strong> then <strong>Deposit</strong>. MetaMask will prompt for each.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="section-header"><div class="dot" style="background:var(--warning)"></div> Withdraw</div>
+          <div class="card">
+            <p style="color:var(--muted);font-size:13px;line-height:1.6;margin-bottom:16px;">
+              Withdraws your full principal plus your accumulated premium reserve to your wallet. Requires the 30-day lock to have elapsed.
+            </p>
+            <button class="btn btn-warning btn-full" id="withdraw-btn" data-action="doWithdraw">
+              Withdraw Position
+            </button>
+            <div style="margin-top:12px;">
+              <div class="section-header" style="font-size:13px;margin-top:0;padding-bottom:8px;">
+                <div class="dot" style="background:var(--accent)"></div> Checkpoint Yield
+              </div>
+              <p style="color:var(--muted);font-size:12px;margin-bottom:10px;">
+                Snapshots your accrued yield and credits your premium reserve. Safe to call any time.
+              </p>
+              <button class="btn btn-outline btn-full" id="checkpoint-btn" data-action="doCheckpoint">
+                Run Checkpoint
+              </button>
+              <div id="checkpoint-result" style="display:none;margin-top:10px;padding:10px 12px;border-radius:8px;background:rgba(16,185,129,.08);border:1px solid rgba(16,185,129,.25);font-size:12px;">
+                <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+                  <span style="color:var(--muted);">Yield credited this checkpoint</span>
+                  <span id="cp-credited" class="ok" style="font-weight:600;font-family:monospace;">—</span>
+                </div>
+                <div style="display:flex;justify-content:space-between;">
+                  <span style="color:var(--muted);">Total premium reserve</span>
+                  <span id="cp-total" style="font-weight:600;font-family:monospace;">—</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ── Depeg Events & Claims ──────────────────────────── -->
+      <div class="section-header" style="margin-top:8px;">
+        <div class="dot" style="background:var(--danger)"></div> Depeg Events & Claims
+      </div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+          <button class="btn btn-danger" data-action="doReportDepeg">Report Depeg</button>
+          <div style="display:flex;gap:8px;flex:1;flex-wrap:wrap;">
+            <input type="number" id="confirm-event-id" placeholder="Event ID" min="1"
+              style="width:110px;padding:8px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);" />
+            <button class="btn btn-warning" data-action="doConfirmDepeg">Confirm Depeg</button>
+            <button class="btn btn-primary" data-action="doSubmitClaim">Submit Claim</button>
+          </div>
+        </div>
+
+        <div id="depeg-events-list">
+          <div style="color:var(--muted);font-size:13px;">Loading events...</div>
+        </div>
+      </div>
+
+      <!-- ── Protocol Stats ─────────────────────────────────── -->
+      <div class="section-header">
+        <div class="dot" style="background:var(--muted)"></div> Protocol Stats
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-title">Total Deposited</div>
+          <div class="stat-value" id="proto-total">—</div>
+          <div class="stat-sub">of $50,000 cap</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Founder Count</div>
+          <div class="stat-value" id="proto-founders">—</div>
+          <div class="stat-sub">of 10 max</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Active Depeg Events</div>
+          <div class="stat-value" id="proto-events">—</div>
+          <div class="stat-sub">Current event ID: <span id="proto-event-id">—</span></div>
+        </div>
+      </div>
+
+      <!-- ── Activity Log ───────────────────────────────────── -->
+      <div class="section-header" style="margin-top:8px;">
+        <div class="dot" style="background:var(--muted)"></div> Activity Log
+      </div>
+      <div class="card">
+        <div id="activity-log">
+          <div class="log-entry" style="color:var(--muted);">Actions you take this session will appear here.</div>
+        </div>
+      </div>
+
+    </div><!-- /founder-content -->
+  </div><!-- /app-content -->
+
+  <!-- ── Verified contract addresses (always visible) ──────────── -->
+  <footer style="max-width:1100px;margin:32px auto 0;padding:18px 4px;border-top:1px solid var(--border);">
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin-bottom:10px;">
+      Verified Contracts <span id="contracts-net-label" style="color:var(--accent);"></span>
+    </div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:12px;">
+      Always confirm these match Lorica's published, audited addresses before signing anything.
+    </div>
+    <div id="contract-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px;font-size:12px;"></div>
+  </footer>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

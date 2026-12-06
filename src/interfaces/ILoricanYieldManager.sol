@@ -8,6 +8,7 @@ interface ILoricanYieldManager {
     event PremiumReserveSettled(address indexed user, uint256 amount);
 
     function checkpoint(address user) external;
+    function recordTopUp(address user, uint256 addedAmount) external;
     function settlePremiumReserve(address user) external returns (uint256);
     function debitPremiumReserve(address user, uint256 amount, address recipient) external;
     function getPremiumReserve(address user) external view returns (uint256);

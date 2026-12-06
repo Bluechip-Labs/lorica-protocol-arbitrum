@@ -2,9 +2,9 @@
 pragma solidity ^0.8.20;
 
 import {Test} from "forge-std/Test.sol";
-import {LoricanClaimsEngine} from "../../src/insurance/LoricanClaimsEngine.sol";
+import {LoricanClaimsEngine} from "../../src/protection/LoricanClaimsEngine.sol";
 import {LoricanRegistry} from "../../src/access/LoricanRegistry.sol";
-import {LoricanBackstop} from "../../src/insurance/LoricanBackstop.sol";
+import {LoricanBackstop} from "../../src/protection/LoricanBackstop.sol";
 import {ERC20Mock} from "../mocks/ERC20Mock.sol";
 import {MockChainlinkFeed, MockSequencerFeed} from "../mocks/MockChainlinkFeed.sol";
 
@@ -18,9 +18,9 @@ contract StubYieldManager {
         return premiumReserves[user];
     }
 
-    function debitPremiumReserve(address user, uint256 amount, address recipient) external {
+    function debitPremiumReserve(address user, uint256 amount, address) external {
         premiumReserves[user] -= amount;
-        ERC20Mock(address(0)).transfer(recipient, amount); // won't be called in tests without token
+        // Token transfer omitted in stub — integration tests cover the real transfer path.
     }
 
     function setReserve(address user, uint256 amount) external {
@@ -46,6 +46,9 @@ contract LoricanClaimsEngineTest is Test {
     int256 constant DEPEG_PRICE   = 80_000_000;  // $0.80
 
     function setUp() public {
+        // Warp past zero so MockSequencerFeed's (block.timestamp - 2 hours) doesn't underflow.
+        vm.warp(10 hours);
+
         usdc = new ERC20Mock("USD Coin", "USDC", 6);
         usdcFeed = new MockChainlinkFeed(HEALTHY_PRICE);
         sequencerFeed = new MockSequencerFeed();
@@ -107,6 +110,7 @@ contract LoricanClaimsEngineTest is Test {
         ce.reportDepeg(address(usdc));
 
         vm.warp(block.timestamp + 25 hours);
+        usdcFeed.setPrice(DEPEG_PRICE); // refresh updatedAt after warp
         ce.confirmDepeg(1);
 
         LoricanClaimsEngine.DepegEvent memory ev = ce.getDepegEvent(1);
@@ -155,8 +159,11 @@ contract LoricanClaimsEngineTest is Test {
     }
 
     function test_reportDepeg_revertStalePrice() public {
+        // Advance well past the staleness window so the subtraction below can't underflow.
+        vm.warp(block.timestamp + 60 hours);
         usdcFeed.setPrice(DEPEG_PRICE);
-        usdcFeed.setUpdatedAt(block.timestamp - 2 hours);
+        // Comfortably older than the default oracleStalenessThreshold (26h); reject as stale.
+        usdcFeed.setUpdatedAt(block.timestamp - 48 hours);
         vm.expectRevert("CE: price too stale");
         ce.reportDepeg(address(usdc));
     }
@@ -168,6 +175,7 @@ contract LoricanClaimsEngineTest is Test {
         usdcFeed.setPrice(DEPEG_PRICE);
         ce.reportDepeg(address(usdc));
         vm.warp(block.timestamp + 25 hours);
+        usdcFeed.setPrice(DEPEG_PRICE); // refresh after warp
         ce.confirmDepeg(1);
 
         // Fast-forward past eligibility window.
@@ -189,6 +197,7 @@ contract LoricanClaimsEngineTest is Test {
         usdcFeed.setPrice(DEPEG_PRICE);
         ce.reportDepeg(address(usdc));
         vm.warp(block.timestamp + 25 hours);
+        usdcFeed.setPrice(DEPEG_PRICE); // refresh after warp
         ce.confirmDepeg(1);
 
         // Only 1 day elapsed — not 90 days.
@@ -201,6 +210,7 @@ contract LoricanClaimsEngineTest is Test {
         usdcFeed.setPrice(DEPEG_PRICE);
         ce.reportDepeg(address(usdc));
         vm.warp(block.timestamp + 25 hours);
+        usdcFeed.setPrice(DEPEG_PRICE); // refresh after warp
         ce.confirmDepeg(1);
         vm.warp(block.timestamp + 90 days);
 

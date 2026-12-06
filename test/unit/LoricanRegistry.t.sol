@@ -30,7 +30,7 @@ contract LoricanRegistryTest is Test {
 
     function test_addFounder_revertNotMultisig() public {
         vm.prank(alice);
-        vm.expectRevert("Registry: not multisig");
+        vm.expectRevert("Registry: not authorized admin");
         registry.addFounder(alice);
     }
 
@@ -149,6 +149,92 @@ contract LoricanRegistryTest is Test {
         vm.prank(core);
         vm.expectRevert("Registry: global cap exceeded");
         registry.registerPosition(alice, usdc, 3_000e6); // would push to 51k
+    }
+
+    // ─── Top-Up ───────────────────────────────────────────────────────────────
+
+    function test_topUpPosition_increasesPrincipalAndTier() public {
+        _setupAlicePosition(800e6); // tier 1
+        vm.prank(core);
+        registry.topUpPosition(alice, 500e6); // → 1,300 total, tier 2
+
+        LoricanRegistry.UserPosition memory pos = registry.getPosition(alice);
+        assertEq(pos.principal, 1_300e6);
+        assertEq(pos.ringTier, 2);
+        assertEq(registry.totalDeposited(), 1_300e6);
+    }
+
+    function test_topUpPosition_weightedTimestamp() public {
+        _setupAlicePosition(1_000e6);
+        uint256 t0 = block.timestamp;
+
+        // Age the position 60 days, then add an equal amount.
+        vm.warp(t0 + 60 days);
+        vm.prank(core);
+        registry.topUpPosition(alice, 1_000e6);
+
+        // Equal weights → timestamp is the midpoint of t0 and now (t0 + 60d).
+        // Weighted avg = (1000*t0 + 1000*(t0+60d)) / 2000 = t0 + 30d.
+        LoricanRegistry.UserPosition memory pos = registry.getPosition(alice);
+        assertEq(pos.depositTimestamp, t0 + 30 days);
+    }
+
+    function test_topUpPosition_smallTopUpBarelyMovesClock() public {
+        _setupAlicePosition(10_000e6);
+        uint256 t0 = block.timestamp;
+
+        vm.warp(t0 + 80 days);
+        vm.prank(core);
+        registry.topUpPosition(alice, 100e6); // 1% top-up on an aged position
+
+        // Weighted avg = (10000*t0 + 100*(t0+80d)) / 10100 = t0 + (100*80d)/10100 ≈ t0 + 0.79d.
+        LoricanRegistry.UserPosition memory pos = registry.getPosition(alice);
+        uint256 numerator = uint256(100e6) * uint256(80 days);
+        uint256 expected = t0 + numerator / uint256(10_100e6);
+        assertEq(pos.depositTimestamp, expected);
+        // Sanity: still within a day of the original deposit.
+        assertLt(pos.depositTimestamp - t0, 1 days);
+    }
+
+    function test_topUpPosition_revertNoPosition() public {
+        vm.prank(multisig);
+        registry.addFounder(alice);
+        vm.prank(core);
+        vm.expectRevert("Registry: no active position");
+        registry.topUpPosition(alice, 500e6);
+    }
+
+    function test_topUpPosition_revertExceedsRing3Cap() public {
+        _setupAlicePosition(14_000e6);
+        vm.prank(core);
+        vm.expectRevert("Registry: exceeds ring 3 cap");
+        registry.topUpPosition(alice, 2_000e6); // 16k > 15k cap
+    }
+
+    function test_topUpPosition_revertGlobalCap() public {
+        // Fill most of the global cap with other founders (48k), then alice at 1k.
+        vm.startPrank(multisig);
+        for (uint256 i = 0; i < 4; i++) {
+            address f = makeAddr(string(abi.encodePacked("g", i)));
+            registry.addFounder(f);
+            vm.stopPrank();
+            vm.prank(core);
+            registry.registerPosition(f, usdc, 12_000e6);
+            vm.startPrank(multisig);
+        }
+        vm.stopPrank();
+        _setupAlicePosition(1_000e6); // total now 49k
+
+        vm.prank(core);
+        vm.expectRevert("Registry: global cap exceeded");
+        registry.topUpPosition(alice, 2_000e6); // would push to 51k
+    }
+
+    function test_topUpPosition_revertNotAuthorized() public {
+        _setupAlicePosition(500e6);
+        vm.prank(alice);
+        vm.expectRevert("Registry: not authorized");
+        registry.topUpPosition(alice, 500e6);
     }
 
     // ─── Eligibility Windows ──────────────────────────────────────────────────

@@ -17,17 +17,19 @@ contract LoricanBackstop is ILoricanBackstop {
     address public yieldManager;
     address public claimsEngine;
     address public multisig;
+    address public initialAdmin;
 
     bool private _initialized;
 
     constructor(address _multisig) {
         require(_multisig != address(0), "Backstop: zero multisig");
         multisig = _multisig;
+        initialAdmin = tx.origin;
     }
 
     /// @notice Called once after deploying YieldManager and ClaimsEngine.
     function initialize(address _yieldManager, address _claimsEngine) external {
-        require(msg.sender == multisig, "Backstop: not multisig");
+        require(msg.sender == multisig || (initialAdmin != address(0) && msg.sender == initialAdmin), "Backstop: not authorized");
         require(!_initialized, "Backstop: already initialized");
         require(_yieldManager != address(0), "Backstop: zero yieldManager");
         require(_claimsEngine != address(0), "Backstop: zero claimsEngine");

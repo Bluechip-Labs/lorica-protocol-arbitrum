@@ -2,7 +2,7 @@
 pragma solidity ^0.8.20;
 
 import {Test} from "forge-std/Test.sol";
-import {LoricanBackstop} from "../../src/insurance/LoricanBackstop.sol";
+import {LoricanBackstop} from "../../src/protection/LoricanBackstop.sol";
 import {ERC20Mock} from "../mocks/ERC20Mock.sol";
 
 contract LoricanBackstopTest is Test {

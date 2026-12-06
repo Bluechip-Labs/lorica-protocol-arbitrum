@@ -3,10 +3,10 @@ pragma solidity ^0.8.20;
 
 import {Script, console2} from "forge-std/Script.sol";
 import {LoricanRegistry} from "../src/access/LoricanRegistry.sol";
-import {LoricanBackstop} from "../src/insurance/LoricanBackstop.sol";
+import {LoricanBackstop} from "../src/protection/LoricanBackstop.sol";
 import {LoricanYieldManager} from "../src/core/LoricanYieldManager.sol";
 import {LoricanCore} from "../src/core/LoricanCore.sol";
-import {LoricanClaimsEngine} from "../src/insurance/LoricanClaimsEngine.sol";
+import {LoricanClaimsEngine} from "../src/protection/LoricanClaimsEngine.sol";
 
 /// @notice Post-deployment verification script. Run after Deploy.s.sol.
 ///         Checks every cross-contract authorization mapping.
@@ -48,7 +48,7 @@ contract VerifyAuthorization is Script {
         if (allOk) {
             console2.log("\n[PASS] All authorization checks passed.");
         } else {
-            console2.log("\n[FAIL] One or more checks failed — review above.");
+            console2.log("\n[FAIL] One or more checks failed - review above.");
         }
     }
 

@@ -35,8 +35,15 @@ contract LoricanClaimsEngine is ILoricanClaimsEngine, ReentrancyGuard, Pausable 
     int256 public constant TARGET_PRICE = 100_000_000;
 
     uint256 public constant DEPEG_CONFIRMATION_DELAY = 24 hours;
-    uint256 public constant ORACLE_STALENESS_THRESHOLD = 3600; // 1 hour
     uint256 public constant SEQUENCER_GRACE_PERIOD = 3600;     // 1 hour after restart
+
+    /// @dev Max age of a Chainlink answer before it is rejected as stale. Must exceed the
+    ///      feed's heartbeat: a feed with a 24h heartbeat that hasn't deviated will
+    ///      legitimately not tick for ~24h, and too tight a window would revert valid reads.
+    ///      The Base mainnet USDC/USD feed (0x7e86...bc6B) heartbeat was confirmed on-chain
+    ///      at 86,400s (24h) across 10 consecutive rounds (2026-07). Set to 24h + 2h buffer
+    ///      to absorb heartbeat jitter/network delay. Multisig-adjustable if the feed changes.
+    uint256 public oracleStalenessThreshold = 93600; // 26 hours (24h heartbeat + 2h buffer)
 
     // ─── State ────────────────────────────────────────────────────────────────
 
@@ -57,6 +64,7 @@ contract LoricanClaimsEngine is ILoricanClaimsEngine, ReentrancyGuard, Pausable 
     mapping(address => uint256) public pendingReportId;
 
     address public multisig;
+    address public initialAdmin;
 
     // ─── Constructor ──────────────────────────────────────────────────────────
 
@@ -77,6 +85,7 @@ contract LoricanClaimsEngine is ILoricanClaimsEngine, ReentrancyGuard, Pausable 
         backstop = ILoricanBackstop(_backstop);
         sequencerFeed = AggregatorV3Interface(_sequencerFeed);
         multisig = _multisig;
+        initialAdmin = tx.origin;
     }
 
     modifier onlyMultisig() {
@@ -84,10 +93,29 @@ contract LoricanClaimsEngine is ILoricanClaimsEngine, ReentrancyGuard, Pausable 
         _;
     }
 
-    function setPriceFeed(address asset, address feed) external onlyMultisig {
+    modifier onlyMultisigOrInitialAdmin() {
+        require(
+            msg.sender == multisig || (initialAdmin != address(0) && msg.sender == initialAdmin),
+            "CE: not authorized admin"
+        );
+        _;
+    }
+
+    function setPriceFeed(address asset, address feed) external onlyMultisigOrInitialAdmin {
         require(asset != address(0), "CE: zero asset");
         require(feed != address(0), "CE: zero feed");
         priceFeeds[asset] = feed;
+    }
+
+    function revokeInitialAdmin() external onlyMultisigOrInitialAdmin {
+        initialAdmin = address(0);
+    }
+
+    /// @notice Sets the oracle staleness tolerance. Multisig-only. Must be greater than
+    ///         the price feed's heartbeat or valid reads will revert as stale.
+    function setOracleStalenessThreshold(uint256 newThreshold) external onlyMultisig {
+        require(newThreshold > 0, "CE: zero threshold");
+        oracleStalenessThreshold = newThreshold;
     }
 
     function pause() external onlyMultisig {
@@ -130,10 +158,8 @@ contract LoricanClaimsEngine is ILoricanClaimsEngine, ReentrancyGuard, Pausable 
         require(ev.reportedAt != 0, "CE: event does not exist");
         require(ev.confirmedAt == 0, "CE: already confirmed");
         require(!ev.resolved, "CE: already resolved");
-        require(
-            block.timestamp >= ev.reportedAt + DEPEG_CONFIRMATION_DELAY,
-            "CE: confirmation delay not elapsed"
-        );
+        // forge-lint: disable-next-line(block-timestamp)
+        require(block.timestamp >= ev.reportedAt + DEPEG_CONFIRMATION_DELAY, "CE: confirmation delay not elapsed");
 
         int256 price = _getValidatedPrice(ev.asset);
 
@@ -162,8 +188,8 @@ contract LoricanClaimsEngine is ILoricanClaimsEngine, ReentrancyGuard, Pausable 
         ILoricanRegistry.UserPosition memory pos = registry.getPosition(msg.sender);
         require(pos.active, "CE: no active position");
         require(pos.asset == ev.asset, "CE: wrong asset");
-        require(registry.isEligibleForClaim(msg.sender), "CE: not eligible");
         require(lastClaimedEventId[msg.sender] < eventId, "CE: already claimed this event");
+        require(registry.isEligibleForClaim(msg.sender), "CE: not eligible");
 
         // Bring premium reserve up to date before calculating payout.
         yieldManager.checkpoint(msg.sender);
@@ -210,12 +236,16 @@ contract LoricanClaimsEngine is ILoricanClaimsEngine, ReentrancyGuard, Pausable 
         view
         returns (uint256)
     {
-        // lossPercentage = (TARGET_PRICE - confirmedPrice) / TARGET_PRICE
-        // All values in 8-decimal oracle units.
-        uint256 loss = uint256(TARGET_PRICE - confirmedPrice); // confirmedPrice < TARGET_PRICE guaranteed
-        // rawClaimAmount in 6-decimal stablecoin units:
-        // principal(6dec) * loss(8dec) / TARGET_PRICE(8dec)
-        uint256 rawClaimAmount = (principal * loss) / uint256(TARGET_PRICE);
+        // confirmedPrice is validated > 0 in _getValidatedPrice and stored only when
+        // price < DEPEG_THRESHOLD (95_000_000) < TARGET_PRICE (100_000_000).
+        // The guard below makes this invariant explicit so both casts are provably safe.
+        require(confirmedPrice > 0 && confirmedPrice < TARGET_PRICE, "CE: invalid confirmed price");
+
+        // forge-lint: disable-next-line(unsafe-typecast)
+        uint256 loss = uint256(TARGET_PRICE - confirmedPrice); // safe: result in (0, 100_000_000)
+
+        // forge-lint: disable-next-line(unsafe-typecast)
+        uint256 rawClaimAmount = (principal * loss) / uint256(TARGET_PRICE); // safe: TARGET_PRICE > 0
 
         uint256 cap = registry.getRingCap(ringTier);
         return rawClaimAmount < cap ? rawClaimAmount : cap;
@@ -271,10 +301,8 @@ contract LoricanClaimsEngine is ILoricanClaimsEngine, ReentrancyGuard, Pausable 
         // 1. Check L2 sequencer status.
         (, int256 sequencerAnswer, uint256 sequencerStartedAt,,) = sequencerFeed.latestRoundData();
         require(sequencerAnswer == 0, "CE: L2 sequencer is down");
-        require(
-            block.timestamp - sequencerStartedAt > SEQUENCER_GRACE_PERIOD,
-            "CE: sequencer grace period"
-        );
+        // forge-lint: disable-next-line(block-timestamp)
+        require(block.timestamp - sequencerStartedAt > SEQUENCER_GRACE_PERIOD, "CE: sequencer grace period");
 
         // 2. Read price feed.
         AggregatorV3Interface feed = AggregatorV3Interface(priceFeeds[asset]);
@@ -285,7 +313,8 @@ contract LoricanClaimsEngine is ILoricanClaimsEngine, ReentrancyGuard, Pausable 
         require(price > 0, "CE: invalid price");
         require(updatedAt > 0, "CE: round not complete");
         require(answeredInRound >= roundId, "CE: stale round");
-        require(block.timestamp - updatedAt <= ORACLE_STALENESS_THRESHOLD, "CE: price too stale");
+        // forge-lint: disable-next-line(block-timestamp)
+        require(block.timestamp - updatedAt <= oracleStalenessThreshold, "CE: price too stale");
 
         return price;
     }
